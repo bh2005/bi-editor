@@ -203,6 +203,10 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
 <template>
   <section v-if="sel && node" class="bi-card">
     <h3 class="bi-card__title">Bearbeiten</h3>
+    <p v-if="sel.instance" class="bi-instance">
+      Dieser Kasten ist ein Treffer von <strong>{{ sel.instance.of }}</strong>. Bearbeitet wird die
+      Vorlage – Änderungen gelten für alle Treffer.
+    </p>
     <div class="bi-form">
       <!-- Was dieser Kasten ist -->
       <label>Knotentyp</label>
@@ -365,7 +369,7 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
       <CmkButton title="Nach links" @click="move(-1)">←</CmkButton>
       <CmkButton title="Nach rechts" @click="move(1)">→</CmkButton>
       <span class="bi-grow" />
-      <CmkButton variant="danger" @click="remove">Entfernen</CmkButton>
+      <CmkButton variant="danger" @click="remove">{{ sel.instance ? 'Entfernen (alle Treffer)' : 'Entfernen' }}</CmkButton>
     </div>
 
     <details class="bi-json" :open="showJson" @toggle="showJson = ($event.target as HTMLDetailsElement).open">
@@ -438,6 +442,15 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
   font-family: ui-monospace, monospace;
   font-size: 11px;
   margin-bottom: 6px;
+}
+
+.bi-instance {
+  margin: 10px 12px 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--color-corporate-green-50, #15d1a0);
+  border-radius: 3px;
+  font-size: 12px;
+  background: var(--bg-hover);
 }
 
 .bi-warn {

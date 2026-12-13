@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 – 2026-12-13
+
+- Schalter **„Treffer einzeln“** über dem Baum: Suchen und Regex-Knoten werden je
+  Treffer als eigener Kasten mit echtem Namen gezeigt (z. B. jeder Service eines
+  Druckers), wie in der BI-Ansicht von Checkmk und den Thruk-Business-Processes.
+  Ausgeschaltet bleibt die kompakte Vorlagen-Ansicht mit „×N“. Die Einstellung wird
+  im Browser gespeichert.
+- Treffer-Kästen bearbeiten die gemeinsame Vorlage; Editor, Info-Panel und Kontextmenü weisen darauf hin
+- Ist die Wurzel einer Aggregation eine Suche, zeigt der Baum eine Gruppe mit einer
+  Aggregation je Treffer und vergleicht jede mit dem Zustand aus Checkmk
+- Baum und Statusberechnung nutzen dieselbe Trefferlogik (ein Test prüft, dass jeder Kasten ein Ergebnis hat)
+
 ## 0.1.1 – 2026-12-13
 
 Gegen Checkmk 2.5.0p23 getestet (Live-Test `src/api/checkmk.live.test.ts`).

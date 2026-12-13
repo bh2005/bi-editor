@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { demoPack, demoStatus } from '@/api/demo'
 
-import { type StatusSnapshot, applyFunction, evaluateAggregation, expandSearch, hostNameMatches, matchesLabels, regexMatch } from './evaluate'
+import { type StatusSnapshot, applyFunction, makeExpander, evaluateAggregation, expandSearch, hostNameMatches, matchesLabels, regexMatch } from './evaluate'
 import { NODE_W, layoutTree } from './layout'
 import {
   addAggregation,
@@ -16,7 +16,7 @@ import {
   uniqueId,
   validatePack
 } from './mutations'
-import { buildAggregationTree, functionLabel, ruleUsages, substitute, unreachableRules } from './tree'
+import { type TreeNode, buildAggregationTree, findTreeNode, functionLabel, ruleUsages, substitute, unreachableRules } from './tree'
 
 describe('tree', () => {
   it('baut den Baum einer Aggregation und setzt Argumente ein', () => {
@@ -195,6 +195,59 @@ describe('evaluate', () => {
     // Je Webserver bleibt nur „CPU load“ übrig; web02 hat dort WARN
     expect(r.get('agg:webshop/1/0/1')!.instances).toBe(3)
     expect(r.get('agg:webshop/1/0/1')!.state).toBe(1)
+  })
+})
+
+describe('Treffer einzeln', () => {
+  const walk = (n: TreeNode, out: TreeNode[] = []) => {
+    out.push(n)
+    n.children.forEach((c) => walk(c, out))
+    return out
+  }
+
+  it('zeigt jeden Suchtreffer als eigenen Kasten mit echtem Namen', () => {
+    const tree = buildAggregationTree(demoPack(), 'webshop', makeExpander(demoStatus(3)))!
+    const farm = tree.children[1]!
+    expect(farm.children.map((c) => c.title)).toEqual(['Webserver web01', 'Webserver web02', 'Webserver web03'])
+    expect(farm.children[0]!.instance).toEqual({ id: 'web01', of: '∀ Host: Name ~ web.*' })
+    // Blätter tragen den echten Host-Namen statt $HOST$
+    expect(farm.children[2]!.children.map((c) => c.title)).toEqual(['web03', 'HTTPS', 'CPU load'])
+    // Bearbeitet wird weiterhin die Vorlage
+    expect(farm.children[1]!.ref).toEqual({ owner: 'rule', ruleId: 'webfarm', index: 0 })
+  })
+
+  it('verwendet in Baum und Auswertung dieselben Schlüssel', () => {
+    const p = demoPack()
+    const status = demoStatus(3)
+    const tree = buildAggregationTree(p, 'webshop', makeExpander(status))!
+    const r = evaluateAggregation(p, 'webshop', status, { expand: true })
+    const missing = walk(tree).filter((n) => !r.has(n.key)).map((n) => n.key)
+    expect(missing).toEqual([])
+    // Gleiches Gesamtergebnis wie ohne Aufklappen
+    expect(r.get(tree.key)!.state).toBe(evaluateAggregation(p, 'webshop', status).get(tree.key)!.state)
+    const web03 = tree.children[1]!.children[2]!
+    expect(r.get(web03.key)!.state).toBe(2) // Host DOWN → CRIT
+  })
+
+  it('fasst eine Suche an der Wurzel als Gruppe je Treffer zusammen', () => {
+    const p = demoPack()
+    p.aggregations[1]!.node = {
+      search: {
+        type: 'host_search',
+        conditions: { host_folder: '', host_choice: { type: 'host_name_regex', pattern: 'db.*' }, host_tags: {}, host_label_groups: [] },
+        refer_to: { type: 'host' }
+      },
+      action: { type: 'call_a_rule', rule_id: 'dbnode', params: { arguments: ['$HOSTNAME$'] } }
+    }
+    const tree = buildAggregationTree(p, 'database', makeExpander(demoStatus(0)))!
+    expect(tree.kind).toBe('group')
+    expect(tree.children.map((c) => c.title)).toEqual(['DB db01', 'DB db02'])
+    expect(tree.children[0]!.depth).toBe(1)
+  })
+
+  it('findet zu einem Vorlagen-Schlüssel den ersten Treffer', () => {
+    const tree = buildAggregationTree(demoPack(), 'webshop', makeExpander(demoStatus(0)))!
+    expect(findTreeNode(tree, 'agg:webshop/1/0')!.title).toBe('Webserver web01')
   })
 })
 

@@ -61,7 +61,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </li>
       <li v-if="link"><a :href="link" target="_top" @click="emit('close')">In Checkmk öffnen ↗</a></li>
       <li v-if="store.editMode && node.ref.owner === 'rule'" class="bi-ctx__danger">
-        <button type="button" @click="run(remove)">Entfernen</button>
+        <button type="button" @click="run(remove)">{{ node.instance ? 'Entfernen (alle Treffer)' : 'Entfernen' }}</button>
       </li>
       <li v-if="!store.editMode" class="bi-ctx__hint">Zum Ändern Bearbeitungsmodus einschalten</li>
     </ul>

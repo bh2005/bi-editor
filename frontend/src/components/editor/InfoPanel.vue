@@ -14,7 +14,13 @@ const rule = computed(() =>
   node.value?.ruleId ? (store.pack?.rules.find((r) => r.id === node.value!.ruleId) ?? null) : null
 )
 const usages = computed(() => (rule.value && store.pack ? ruleUsages(store.pack, rule.value.id).length : 0))
-const isRoot = computed(() => node.value && store.tree && node.value.key === store.tree.key)
+// Checkmk-Zustand gibt es für Aggregationswurzeln: die Wurzel oder – bei Suche an der Wurzel – deren Treffer.
+const isRoot = computed(
+  () =>
+    node.value &&
+    store.tree &&
+    (node.value.key === store.tree.key || (store.tree.kind === 'group' && store.tree.children.some((c) => c.key === node.value!.key)))
+)
 const cmk = computed(() => (isRoot.value && node.value ? store.cmkStatus[node.value.title] : undefined))
 const args = computed(() =>
   node.value ? Object.entries(node.value.args).map(([k, v]) => `${k} = ${v}`).join(', ') : ''
@@ -25,7 +31,8 @@ const KIND: Record<string, string> = {
   service: 'Servicestatus',
   remaining: 'Übrige Services',
   missing: 'Fehlende Regel',
-  cycle: 'Zyklischer Aufruf'
+  cycle: 'Zyklischer Aufruf',
+  group: 'Aggregation je Suchtreffer'
 }
 </script>
 
@@ -58,6 +65,10 @@ const KIND: Record<string, string> = {
           </span>
           <span v-if="result && result.state !== cmk.state" class="bi-muted"> weicht ab (ungespeichert?)</span>
         </dd>
+      </template>
+      <template v-if="node.instance">
+        <dt>Treffer von</dt>
+        <dd>{{ node.instance.of }}</dd>
       </template>
       <template v-if="node.searchLabel">
         <dt>Suche</dt>

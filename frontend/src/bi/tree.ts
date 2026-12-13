@@ -5,13 +5,35 @@
 // (`ref`). Darüber laufen alle Bearbeitungen — der Baum selbst ist nur eine
 // abgeleitete Sicht und wird nach jeder Änderung neu berechnet.
 
-import type { AggregationFunction, BiAggregation, BiNode, BiPack, BiRule, Search } from './types'
+import type { Action, AggregationFunction, BiAggregation, BiNode, BiPack, BiRule, Search } from './types'
 
 export type NodeRef =
   | { owner: 'aggregation'; aggregationId: string }
   | { owner: 'rule'; ruleId: string; index: number }
 
-export type TreeKind = 'rule' | 'host' | 'service' | 'remaining' | 'missing' | 'cycle'
+export type TreeKind = 'rule' | 'host' | 'service' | 'remaining' | 'missing' | 'cycle' | 'group'
+
+/** Ein Treffer: aus einer Suche (Variablensatz) oder aus einem Regex-Blatt (Host/Service). */
+export interface Hit {
+  id: string
+  vars: Record<string, string>
+  title?: string
+  subtitle?: string
+}
+
+/**
+ * Löst Suchen und Regex-Blätter in einzelne Treffer auf („Treffer einzeln“).
+ * `null` heißt: nicht auflösbar, der Knoten bleibt als Vorlage stehen.
+ */
+export interface Expander {
+  instances(search: Search, args: Record<string, string>): Hit[] | null
+  leafHits(action: Action, args: Record<string, string>): Hit[] | null
+}
+
+/** Schlüssel eines Treffers – gemeinsam für Baum und Auswertung. */
+export function instanceKey(key: string, id: string): string {
+  return `${key}@${encodeURIComponent(id)}`
+}
 
 export interface TreeNode {
   /** Stabiler Pfad-Schlüssel, z. B. `agg:web/0/2`. */
@@ -28,6 +50,8 @@ export interface TreeNode {
   /** Argumente, mit denen die Regel dieses Knotens aufgerufen wurde (Name → Wert). */
   args: Record<string, string>
   depth: number
+  /** Gesetzt, wenn der Kasten ein einzelner Treffer einer Suche bzw. eines Regex-Blatts ist. */
+  instance: { id: string; of: string } | null
   children: TreeNode[]
 }
 
@@ -103,120 +127,152 @@ export function searchLabel(search: Search): string | null {
   }
 }
 
-export function buildAggregationTree(pack: BiPack, aggregationId: string): TreeNode | null {
+export function buildAggregationTree(pack: BiPack, aggregationId: string, expander?: Expander): TreeNode | null {
   const aggregation = pack.aggregations.find((a) => a.id === aggregationId)
   if (!aggregation) return null
   const rules = new Map(pack.rules.map((r) => [r.id, r]))
-  return buildNode(
-    aggregation.node,
-    { owner: 'aggregation', aggregationId },
-    `agg:${aggregation.id}`,
-    {},
-    rules,
-    [],
-    0
-  )
+  const ref: NodeRef = { owner: 'aggregation', aggregationId }
+  const key = `agg:${aggregation.id}`
+  const nodes = buildNodes(aggregation.node, ref, key, {}, rules, [], 0, expander)
+  if (nodes.length === 1 && nodes[0]!.key === key) return nodes[0]!
+  // Die Wurzel selbst ist eine Suche: Checkmk erzeugt je Treffer eine eigene Aggregation.
+  return {
+    key,
+    kind: 'group',
+    title: aggregation.comment || aggregation.id,
+    subtitle: `${nodes.length} Aggregation${nodes.length === 1 ? '' : 'en'}`,
+    searchLabel: searchLabel(aggregation.node.search),
+    ruleId: null,
+    ref,
+    node: aggregation.node,
+    args: {},
+    depth: 0,
+    instance: null,
+    children: nodes.map((n) => shiftDepth(n, 1))
+  }
 }
 
-function buildNode(
+function shiftDepth(n: TreeNode, by: number): TreeNode {
+  return { ...n, depth: n.depth + by, children: n.children.map((c) => shiftDepth(c, by)) }
+}
+
+/** Ein BiNode ergibt einen Kasten – oder mit Expander einen je Treffer. */
+function buildNodes(
   node: BiNode,
   ref: NodeRef,
   key: string,
   args: Record<string, string>,
   rules: Map<string, BiRule>,
   callStack: string[],
-  depth: number
-): TreeNode {
-  const base = {
-    key,
-    ref,
-    node,
-    depth,
-    searchLabel: searchLabel(node.search),
-    children: [] as TreeNode[]
+  depth: number,
+  ex: Expander | undefined
+): TreeNode[] {
+  const label = searchLabel(node.search)
+  if (ex && node.search.type !== 'empty') {
+    const hits = ex.instances(node.search, args)
+    if (hits !== null) {
+      return hits.flatMap((h) =>
+        buildAction(node, ref, instanceKey(key, h.id), { ...args, ...h.vars }, rules, callStack, depth, ex, null).map(
+          (n) => ({ ...n, instance: n.instance ?? { id: h.id, of: label ?? 'Suche' } })
+        )
+      )
+    }
   }
+  return buildAction(node, ref, key, args, rules, callStack, depth, ex, label)
+}
+
+function buildAction(
+  node: BiNode,
+  ref: NodeRef,
+  key: string,
+  args: Record<string, string>,
+  rules: Map<string, BiRule>,
+  callStack: string[],
+  depth: number,
+  ex: Expander | undefined,
+  label: string | null
+): TreeNode[] {
+  const base = { key, ref, node, depth, searchLabel: label, instance: null, children: [] as TreeNode[] }
   const action = node.action
+  if (ex && (action.type === 'state_of_host' || action.type === 'state_of_service')) {
+    const hits = ex.leafHits(action, args)
+    if (hits?.length) {
+      const of = action.type === 'state_of_host' ? `Host ~ ${substitute(action.host_regex, args)}` : `Service ~ ${substitute(action.service_regex, args)}`
+      return hits.map((h) => ({
+        ...base,
+        key: instanceKey(key, h.id),
+        kind: action.type === 'state_of_host' ? ('host' as const) : ('service' as const),
+        title: h.title ?? h.id,
+        subtitle: h.subtitle ?? '',
+        ruleId: null,
+        args,
+        instance: { id: h.id, of }
+      }))
+    }
+  }
   switch (action.type) {
     case 'state_of_host':
-      return {
-        ...base,
-        kind: 'host',
-        title: substitute(action.host_regex, args),
-        subtitle: 'Host',
-        ruleId: null,
-        args
-      }
+      return [{ ...base, kind: 'host', title: substitute(action.host_regex, args), subtitle: 'Host', ruleId: null, args }]
     case 'state_of_service':
-      return {
-        ...base,
-        kind: 'service',
-        title: substitute(action.service_regex, args),
-        subtitle: `Service · ${substitute(action.host_regex, args)}`,
-        ruleId: null,
-        args
-      }
+      return [
+        {
+          ...base,
+          kind: 'service',
+          title: substitute(action.service_regex, args),
+          subtitle: `Service · ${substitute(action.host_regex, args)}`,
+          ruleId: null,
+          args
+        }
+      ]
     case 'state_of_remaining_services':
-      return {
-        ...base,
-        kind: 'remaining',
-        title: 'übrige Services',
-        subtitle: substitute(action.host_regex, args),
-        ruleId: null,
-        args
-      }
+      return [
+        { ...base, kind: 'remaining', title: 'übrige Services', subtitle: substitute(action.host_regex, args), ruleId: null, args }
+      ]
     case 'call_a_rule': {
       const rule = rules.get(action.rule_id)
       if (!rule) {
-        return {
-          ...base,
-          kind: 'missing',
-          title: action.rule_id,
-          subtitle: 'Regel fehlt',
-          ruleId: action.rule_id,
-          args
-        }
+        return [{ ...base, kind: 'missing', title: action.rule_id, subtitle: 'Regel fehlt', ruleId: action.rule_id, args }]
       }
       const bound = bindArguments(rule, action.params.arguments, args)
+      const title = substitute(rule.properties.title || rule.id, bound)
       if (callStack.includes(rule.id) || depth >= MAX_DEPTH) {
-        return {
-          ...base,
-          kind: 'cycle',
-          title: substitute(rule.properties.title || rule.id, bound),
-          subtitle: 'Zyklus',
-          ruleId: rule.id,
-          args: bound
-        }
+        return [{ ...base, kind: 'cycle', title, subtitle: 'Zyklus', ruleId: rule.id, args: bound }]
       }
-      const children = rule.nodes.map((child, index) =>
-        buildNode(
+      const children = rule.nodes.flatMap((child, index) =>
+        buildNodes(
           child,
           { owner: 'rule', ruleId: rule.id, index },
           `${key}/${index}`,
           bound,
           rules,
           [...callStack, rule.id],
-          depth + 1
+          depth + 1,
+          ex
         )
       )
-      return {
-        ...base,
-        kind: 'rule',
-        title: substitute(rule.properties.title || rule.id, bound),
-        subtitle: functionLabel(rule.aggregation_function),
-        ruleId: rule.id,
-        args: bound,
-        children
-      }
+      return [
+        {
+          ...base,
+          kind: 'rule',
+          title,
+          subtitle: functionLabel(rule.aggregation_function),
+          ruleId: rule.id,
+          args: bound,
+          children
+        }
+      ]
     }
     default:
-      return {
-        ...base,
-        kind: 'missing',
-        title: 'Unbekannte Aktion',
-        subtitle: String((action as { type?: unknown }).type ?? '?'),
-        ruleId: null,
-        args
-      }
+      return [
+        {
+          ...base,
+          kind: 'missing',
+          title: 'Unbekannte Aktion',
+          subtitle: String((action as { type?: unknown }).type ?? '?'),
+          ruleId: null,
+          args
+        }
+      ]
   }
 }
 
@@ -255,9 +311,14 @@ export function unreachableRules(pack: BiPack): BiRule[] {
 
 export function findTreeNode(root: TreeNode | null, key: string | null): TreeNode | null {
   if (!root || !key) return null
-  if (root.key === key) return root
-  for (const c of root.children) {
-    const hit = findTreeNode(c, key)
+  return findExact(root, key) ?? findExact(root, key, true)
+}
+
+/** Mit `prefix`: erster Treffer, dessen Schlüssel mit `<key>@` beginnt (Vorlage → Treffer). */
+function findExact(n: TreeNode, key: string, prefix = false): TreeNode | null {
+  if (prefix ? n.key.startsWith(`${key}@`) : n.key === key) return n
+  for (const c of n.children) {
+    const hit = findExact(c, key, prefix)
     if (hit) return hit
   }
   return null

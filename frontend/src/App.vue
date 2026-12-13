@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import CmkAlertBox from '@/components/cmk/CmkAlertBox.vue'
 import CmkButton from '@/components/cmk/CmkButton.vue'
+import CmkSwitch from '@/components/cmk/CmkSwitch.vue'
 import ActionsPanel from '@/components/editor/ActionsPanel.vue'
 import AppHeader from '@/components/editor/AppHeader.vue'
 import BiCanvas from '@/components/editor/BiCanvas.vue'
@@ -88,7 +89,18 @@ onBeforeUnmount(() => {
       <section ref="stage" class="bi-card bi-stage">
         <h3 class="bi-card__title bi-stage__title">
           <span>Business Process<template v-if="store.tree">: {{ store.tree.title }}</template></span>
-          <span class="bi-muted">
+          <span class="bi-muted bi-stage__meta">
+            <label
+              class="bi-hits"
+              :title="
+                store.status
+                  ? 'Suchen und Regex-Knoten je Treffer als eigenen Kasten zeigen'
+                  : 'Erst verfügbar, wenn Zustände geladen sind'
+              "
+            >
+              <CmkSwitch v-model="store.expandHits" :disabled="!store.status" />
+              Treffer einzeln
+            </label>
             <span v-if="store.aggregation?.computation_options?.disabled" class="bi-disabled">
               In Checkmk deaktiviert – Vorschau zeigt, wie sie rechnen würde
             </span>
@@ -160,6 +172,21 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   gap: 12px;
+}
+
+.bi-stage__meta {
+  display: inline-flex;
+  gap: 12px;
+  align-items: center;
+  font-weight: 400;
+}
+
+.bi-hits {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--text);
+  cursor: pointer;
 }
 
 .bi-disabled {

@@ -1,14 +1,15 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 
 import { createBackend } from '@/api'
 import type { AggregationStatus, BiBackend } from '@/api/backend'
-import { type StatusSnapshot, evaluateAggregation } from '@/bi/evaluate'
+import { type StatusSnapshot, evaluateAggregation, makeExpander } from '@/bi/evaluate'
 import { clone, diffPacks, diffSize, validatePack } from '@/bi/mutations'
 import { buildAggregationTree, findTreeNode, unreachableRules } from '@/bi/tree'
 import type { BiPack, PackSummary } from '@/bi/types'
 
 const HISTORY_LIMIT = 100
+const EXPAND_KEY = 'bi-editor.expandHits'
 
 export interface Toast {
   id: number
@@ -27,6 +28,12 @@ export const useEditorStore = defineStore('editor', () => {
   const selectedKey = ref<string | null>(null)
   const collapsed = ref<Set<string>>(new Set())
   const editMode = ref(false)
+  /** „Treffer einzeln“: Suchen und Regex-Blätter je Treffer als eigenen Kasten zeigen. */
+  const expandHits = ref(localStorage.getItem(EXPAND_KEY) !== 'false')
+  watch(expandHits, (v) => {
+    localStorage.setItem(EXPAND_KEY, String(v))
+    void refreshCmkStatus()
+  })
   const loading = ref(false)
   const saving = ref(false)
   const error = ref<string | null>(null)
@@ -50,10 +57,20 @@ export const useEditorStore = defineStore('editor', () => {
   // ── abgeleitete Werte ──────────────────────────────────────────────────────
 
   const aggregation = computed(() => pack.value?.aggregations.find((a) => a.id === aggregationId.value) ?? null)
-  const tree = computed(() => (pack.value && aggregationId.value ? buildAggregationTree(pack.value, aggregationId.value) : null))
+  /** Einzeln nur, wenn auch Zustände da sind – ohne sie gibt es keine Treffer. */
+  const expanding = computed(() => expandHits.value && status.value !== null)
+  const tree = computed(() =>
+    pack.value && aggregationId.value
+      ? buildAggregationTree(
+          pack.value,
+          aggregationId.value,
+          expanding.value && status.value ? makeExpander(status.value) : undefined
+        )
+      : null
+  )
   const evaluation = computed(() =>
     pack.value && aggregationId.value && status.value
-      ? evaluateAggregation(pack.value, aggregationId.value, status.value)
+      ? evaluateAggregation(pack.value, aggregationId.value, status.value, { expand: expanding.value })
       : null
   )
   const selected = computed(() => findTreeNode(tree.value, selectedKey.value))
@@ -229,10 +246,12 @@ export const useEditorStore = defineStore('editor', () => {
   }
 
   async function refreshCmkStatus() {
-    const name = tree.value?.title
-    if (!name) return
+    const root = tree.value
+    if (!root) return
+    // Ist die Wurzel eine Suche, berechnet Checkmk je Treffer eine eigene Aggregation.
+    const names = root.kind === 'group' ? root.children.map((c) => c.title) : [root.title]
     try {
-      cmkStatus.value = await backend.value.aggregationStatus([name])
+      cmkStatus.value = await backend.value.aggregationStatus(names)
     } catch {
       cmkStatus.value = {}
     }
@@ -262,6 +281,8 @@ export const useEditorStore = defineStore('editor', () => {
     selected,
     collapsed,
     editMode,
+    expandHits,
+    expanding,
     loading,
     saving,
     error,

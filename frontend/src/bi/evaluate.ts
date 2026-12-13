@@ -7,8 +7,8 @@
 // aggregation_functions.py, trees.py). Nicht ausgewertet (Ergebnis `null`, grau)
 // werden nur Suchen mit refer_to ≠ host (Kinder/Eltern) – dafür fehlen die Daten.
 
-import { bindArguments, substitute } from './tree'
-import type { AggregationFunction, BiNode, BiPack, BiRule, BiState, HostConditions, Search } from './types'
+import { type Expander, type Hit, bindArguments, instanceKey, substitute } from './tree'
+import type { Action, AggregationFunction, BiNode, BiPack, BiRule, BiState, HostConditions, Search } from './types'
 
 export interface HostStatus {
   name: string
@@ -229,34 +229,43 @@ export function expandSearch(
   args: Record<string, string>,
   status: StatusSnapshot
 ): Record<string, string>[] | null {
+  return searchHits(search, args, status)?.map((h) => h.vars) ?? null
+}
+
+/** Wie expandSearch, aber mit stabiler ID je Treffer (Host-Name bzw. Host/Service). */
+export function searchHits(search: Search, args: Record<string, string>, status: StatusSnapshot): Hit[] | null {
   switch (search.type) {
     case 'empty':
-      return [{}]
+      return [{ id: '', vars: {} }]
     case 'fixed_arguments': {
       const entries = (search.arguments as { key?: string; values?: string[] }[]).filter(
         (a) => typeof a?.key === 'string' && Array.isArray(a.values)
       )
       const n = Math.max(0, ...entries.map((e) => e.values!.length))
-      return Array.from({ length: n }, (_, i) =>
-        Object.fromEntries(entries.map((e) => [e.key!.replace(/^\$|\$$/g, ''), e.values![i] ?? '']))
-      )
+      return Array.from({ length: n }, (_, i) => {
+        const vars = Object.fromEntries(entries.map((e) => [e.key!.replace(/^\$|\$$/g, ''), e.values![i] ?? '']))
+        return { id: Object.values(vars).join('|') || String(i), vars }
+      })
     }
     case 'host_search': {
       const raw = search.refer_to
       const refer = typeof raw === 'string' ? raw : (raw as { type?: string } | null)?.type
       if (refer && refer !== 'host') return null
       return filterHosts(search.conditions, args, status).map(({ host, groups }) => ({
-        '1': groups[0] ?? '',
-        HOSTNAME: host.name,
-        HOSTALIAS: host.alias,
-        ...Object.fromEntries(groups.map((g, i) => [`HOST_MG_${i}`, g]))
+        id: host.name,
+        vars: {
+          '1': groups[0] ?? '',
+          HOSTNAME: host.name,
+          HOSTALIAS: host.alias,
+          ...Object.fromEntries(groups.map((g, i) => [`HOST_MG_${i}`, g]))
+        }
       }))
     }
     case 'service_search': {
       const hosts = filterHosts(search.conditions, args, status)
       const svcPattern = substitute(search.conditions.service_regex ?? '', args)
       const labelGroups = search.conditions.service_label_groups ?? []
-      const out: { desc: string; vars: Record<string, string> }[] = []
+      const out: (Hit & { desc: string })[] = []
       for (const { host, groups } of hosts) {
         for (const svc of status.services.filter((s) => s.host === host.name)) {
           const m = regexMatch(svcPattern, svc.description)
@@ -265,13 +274,48 @@ export function expandSearch(
           const vars: Record<string, string> = { '1': groups[0] ?? '', HOSTNAME: host.name, HOSTALIAS: host.alias }
           m.slice(1).forEach((g, i) => (vars[String(i + 2)] = g ?? ''))
           groups.forEach((g, i) => (vars[`HOST_MG_${i}`] = g))
-          out.push({ desc: svc.description, vars })
+          out.push({ id: `${host.name}/${svc.description}`, vars, desc: svc.description })
         }
       }
-      return out.sort((a, b) => a.desc.localeCompare(b.desc)).map((x) => x.vars)
+      return out.sort((a, b) => a.desc.localeCompare(b.desc)).map(({ id, vars }) => ({ id, vars }))
     }
     default:
       return null
+  }
+}
+
+/** Einzelne Treffer eines Host-/Service-Blatts (für „Treffer einzeln“); sonst null. */
+export function leafHits(action: Action, args: Record<string, string>, status: StatusSnapshot): Hit[] | null {
+  if (action.type === 'state_of_host') {
+    return hostNameMatches(status.hosts, substitute(action.host_regex, args)).map(({ host }) => ({
+      id: host.name,
+      vars: {},
+      title: host.name,
+      subtitle: 'Host'
+    }))
+  }
+  if (action.type === 'state_of_service') {
+    return serviceMatches(status, action.host_regex, action.service_regex, args).map((s) => ({
+      id: `${s.host}/${s.description}`,
+      vars: {},
+      title: s.description,
+      subtitle: `Service · ${s.host}`
+    }))
+  }
+  return null
+}
+
+function serviceMatches(status: StatusSnapshot, hostRegex: string, serviceRegex: string, args: Record<string, string>) {
+  const names = new Set(hostNameMatches(status.hosts, substitute(hostRegex, args)).map((h) => h.host.name))
+  const sp = substitute(serviceRegex, args)
+  return status.services.filter((s) => names.has(s.host) && regexMatch(sp, s.description))
+}
+
+/** Expander für den Baum – nutzt dieselbe Trefferlogik wie die Auswertung. */
+export function makeExpander(status: StatusSnapshot): Expander {
+  return {
+    instances: (search, args) => searchHits(search, args, status),
+    leafHits: (action, args) => leafHits(action, args, status)
   }
 }
 
@@ -285,17 +329,24 @@ interface Ctx {
   claimed: Set<string>
   /** Im ersten Durchlauf werden nur die erfassten Services gesammelt. */
   collecting: boolean
+  /** „Treffer einzeln“: Ergebnisse zusätzlich je Treffer unter instanceKey() ablegen. */
+  expand: boolean
 }
 
 const svcKey = (host: string, desc: string) => `${host}\u0000${desc}`
 
-export function evaluateAggregation(pack: BiPack, aggregationId: string, status: StatusSnapshot): EvaluationResult {
+export function evaluateAggregation(
+  pack: BiPack,
+  aggregationId: string,
+  status: StatusSnapshot,
+  options: { expand?: boolean } = {}
+): EvaluationResult {
   const aggregation = pack.aggregations.find((a) => a.id === aggregationId)
   if (!aggregation) return new Map()
   const rules = new Map(pack.rules.map((r) => [r.id, r]))
   // Zwei Durchläufe: erst einsammeln, welche Services ausdrücklich verwendet werden,
   // dann rechnen – so kennt „übrige Services“ den Rest, wie beim Kompilieren in Checkmk.
-  const ctx: Ctx = { rules, status, results: new Map(), claimed: new Set(), collecting: true }
+  const ctx: Ctx = { rules, status, results: new Map(), claimed: new Set(), collecting: true, expand: Boolean(options.expand) }
   evalNode(ctx, aggregation.node, `agg:${aggregation.id}`, {}, [])
   ctx.collecting = false
   ctx.results = new Map()
@@ -326,11 +377,24 @@ function evalNode(
   args: Record<string, string>,
   stack: string[]
 ): BiState[] | null {
-  const instances = expandSearch(node.search, args, ctx.status)
-  if (instances === null) {
+  const hits = searchHits(node.search, args, ctx.status)
+  if (hits === null) {
     record(ctx, key, null, 'Suche über Kinder/Eltern – nur in Checkmk', 0)
     return null
   }
+  if (ctx.expand && node.search.type !== 'empty') {
+    // Jeder Treffer ist ein eigener Kasten; der Vorlagen-Schlüssel bekommt die Zusammenfassung.
+    const states: BiState[] = []
+    let partial = false
+    for (const h of hits) {
+      const s = evalAction(ctx, node, instanceKey(key, h.id), { ...args, ...h.vars }, stack)
+      if (s === null) partial = true
+      else states.push(...s)
+    }
+    record(ctx, key, worstOf(states), hits.length ? `${hits.length} Treffer` : 'Suche ohne Treffer', hits.length)
+    return partial && !states.length ? null : states
+  }
+  const instances = hits.map((h) => h.vars)
   const states: BiState[] = []
   let evaluable = false
   for (const instArgs of instances) {
@@ -356,6 +420,7 @@ function evalAction(
     case 'state_of_host': {
       const hits = hostNameMatches(ctx.status.hosts, substitute(action.host_regex, args))
       const states = hits.map((h) => hostToBiState(h.host.state))
+      if (ctx.expand) hits.forEach((h, i) => record(ctx, instanceKey(key, h.host.name), states[i]!, h.host.name))
       record(
         ctx,
         key,
@@ -366,12 +431,14 @@ function evalAction(
       return states
     }
     case 'state_of_service': {
-      const hosts = hostNameMatches(ctx.status.hosts, substitute(action.host_regex, args))
-      const sp = substitute(action.service_regex, args)
-      const names = new Set(hosts.map((h) => h.host.name))
-      const hits = ctx.status.services.filter((s) => names.has(s.host) && regexMatch(sp, s.description))
+      const hits = serviceMatches(ctx.status, action.host_regex, action.service_regex, args)
       if (ctx.collecting) hits.forEach((s) => ctx.claimed.add(svcKey(s.host, s.description)))
       const states = hits.map((s) => s.state as BiState)
+      if (ctx.expand) {
+        hits.forEach((s, i) =>
+          record(ctx, instanceKey(key, `${s.host}/${s.description}`), states[i]!, `${s.host}: ${s.output ?? ''}`.trim())
+        )
+      }
       const first = hits[0]
       const output =
         hits.length === 1 && first

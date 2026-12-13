@@ -19,6 +19,7 @@ Checkmk-REST-API und speichert nur, was sich geändert hat.
 | Bereich | |
 |---|---|
 | Anzeige | Baum je Aggregation, aufgerufene Regeln werden mit eingesetzten Argumenten aufgeklappt; Teilbäume zuklappbar; Zoom, Verschieben, Einpassen, Vollbild |
+| Treffer einzeln | Schalter über dem Baum: Suchen und Regex-Knoten je Treffer als eigener Kasten mit echtem Namen (jeder Host, jeder Service) – oder kompakt als Vorlage mit „×N“ |
 | Zustände | Live-Vorschau aus Host-/Servicezuständen der Site, auch für ungespeicherte Änderungen; `worst`, `best`, `count_ok` wie in Checkmk; Vergleich mit dem von Checkmk berechneten Zustand der Wurzel |
 | Suchen | Host- und Service-Suchen nach Name, Alias, Ordner, Tags und Labels werden je Treffer ausgewertet, mit denselben Regeln wie Checkmk-BI; Kasten zeigt die Anzahl der Instanzen. Nur Suchen über Kinder/Eltern bleiben grau |
 | Bearbeiten | Knotentyp, Host-/Service-Regex, Regelaufruf mit Argumenten, Suche, Regeltitel, Parameter, Aggregationsfunktion; Kinder anlegen, verschieben, entfernen; Rohes JSON je Knoten; Kontextmenü |
@@ -36,8 +37,8 @@ Voraussetzung: Checkmk **2.5** (getestet mit 2.5.0p23 Community). Ältere Versio
 
 ```bash
 # als Site-Benutzer
-mkp add bi_editor-0.1.1.mkp
-mkp enable bi_editor 0.1.1
+mkp add bi_editor-0.2.0.mkp
+mkp enable bi_editor 0.2.0
 omd reload apache
 ```
 
