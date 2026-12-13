@@ -1,0 +1,85 @@
+/* Design-Schicht aus OrbVis (Checkmk-Variablen, Reset, Formulare) plus die
+   wenigen Klassen, die der BI Editor selbst braucht. */
+@import './theme.css';
+
+body {
+  --bi-node-neutral: var(--ux-theme-5, #303946);
+  --bi-edge: var(--ux-theme-9, #5e7088);
+  --bi-grid-dot: rgb(255 255 255 / 5%);
+}
+
+.light body {
+  --bi-node-neutral: #e4e4e7;
+  --bi-edge: #8a96a8;
+  --bi-grid-dot: rgb(0 0 0 / 7%);
+}
+
+.bi-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-surface);
+}
+
+.bi-card__title {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.bi-card__sub {
+  padding: 8px 12px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.bi-input {
+  min-width: 0;
+  height: var(--form-field-height, 24px);
+  padding: 0 8px;
+  border: 1px solid var(--default-form-element-border-color, #71717a);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--default-form-element-bg-color, #27272a);
+}
+
+textarea.bi-input {
+  height: auto;
+  padding: 4px 8px;
+  resize: vertical;
+}
+
+.bi-input:focus {
+  outline: none;
+  border-color: var(--color-corporate-green-50, #15d1a0);
+}
+
+.bi-pad {
+  padding: 8px 12px;
+}
+
+.bi-muted {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.bi-error {
+  color: var(--color-state-critical);
+  font-size: 12px;
+}
+
+.bi-pill {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.95em;
+}

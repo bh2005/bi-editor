@@ -1,0 +1,12 @@
+BI Editor
+Copyright (C) 2026 bh2005
+Lizenz: GPL-2.0-only (siehe LICENSE)
+
+Enthält Teile aus OrbVis (https://github.com/bh2005/orbvis, GPL-2.0-only):
+  - frontend/src/components/cmk/*            OrbVis-eigene Nachbauten von Checkmk-Komponenten
+  - frontend/src/assets/cmk/*.css            Checkmk-Farb- und Maßvariablen (aus cmk-frontend-vue, GPL-2.0)
+  - frontend/src/assets/theme.css, base.css, forms.css
+    base.css ist ein Port des Tailwind-CSS-v4-Preflight (MIT, https://github.com/tailwindlabs/tailwindcss).
+
+Bedienkonzept und Optik der Baumansicht sind von den Business Processes in Thruk
+(https://www.thruk.org) inspiriert. Es wurde kein Code aus Thruk übernommen.
