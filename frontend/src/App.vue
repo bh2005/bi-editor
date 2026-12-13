@@ -88,7 +88,12 @@ onBeforeUnmount(() => {
       <section ref="stage" class="bi-card bi-stage">
         <h3 class="bi-card__title bi-stage__title">
           <span>Business Process<template v-if="store.tree">: {{ store.tree.title }}</template></span>
-          <span class="bi-muted">{{ store.aggregation?.comment }}</span>
+          <span class="bi-muted">
+            <span v-if="store.aggregation?.computation_options?.disabled" class="bi-disabled">
+              In Checkmk deaktiviert – Vorschau zeigt, wie sie rechnen würde
+            </span>
+            {{ store.aggregation?.comment }}
+          </span>
         </h3>
         <div class="bi-stage__body">
           <BiCanvas v-if="store.tree" ref="canvas" @contextmenu="(key, x, y) => (ctx = { key, x, y })" />
@@ -155,6 +160,15 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   gap: 12px;
+}
+
+.bi-disabled {
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 3px;
+  color: #000;
+  font-size: 11px;
+  background: var(--color-state-warning);
 }
 
 .bi-stage__body {

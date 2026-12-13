@@ -16,7 +16,14 @@ const cond = (pattern: string) => ({
   host_tags: {},
   host_label_groups: []
 })
-const opts = { disabled: false, use_hard_states: false, escalate_downtimes_as_warn: false }
+const opts = { disabled: false }
+const aggOpts = {
+  disabled: false,
+  use_hard_states: false,
+  escalate_downtimes_as_warn: false,
+  downtime_only_on_full_problem_coverage: false,
+  freeze_aggregations: false
+}
 const props = (title: string) => ({ title, comment: '', docu_url: '', icon: '', state_messages: {} })
 const worst = { type: 'worst', count: 1, restrict_state: 2 } as const
 
@@ -64,7 +71,7 @@ export function demoPack(): BiPack {
         node_visualization: { type: 'none', style_config: {} },
         nodes: [
           {
-            search: { type: 'host_search', conditions: cond('web\\d+'), refer_to: { type: 'host' } },
+            search: { type: 'host_search', conditions: cond('web.*'), refer_to: { type: 'host' } },
             action: { type: 'call_a_rule', rule_id: 'webserver', params: { arguments: ['$HOSTNAME$'] } }
           }
         ]
@@ -119,7 +126,7 @@ export function demoPack(): BiPack {
         groups: { names: ['Anwendungen'], paths: [] },
         node: { search: { type: 'empty' }, action: { type: 'call_a_rule', rule_id: 'webshop', params: { arguments: [] } } },
         aggregation_visualization: { layout_id: 'builtin_default', line_style: 'round', ignore_rule_styles: false },
-        computation_options: opts
+        computation_options: aggOpts
       },
       {
         id: 'database',
@@ -129,7 +136,7 @@ export function demoPack(): BiPack {
         groups: { names: ['Infrastruktur'], paths: [] },
         node: { search: { type: 'empty' }, action: { type: 'call_a_rule', rule_id: 'database', params: { arguments: [] } } },
         aggregation_visualization: { layout_id: 'builtin_default', line_style: 'round', ignore_rule_styles: false },
-        computation_options: opts
+        computation_options: aggOpts
       }
     ]
   }

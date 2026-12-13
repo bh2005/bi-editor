@@ -20,7 +20,7 @@ Checkmk-REST-API und speichert nur, was sich geändert hat.
 |---|---|
 | Anzeige | Baum je Aggregation, aufgerufene Regeln werden mit eingesetzten Argumenten aufgeklappt; Teilbäume zuklappbar; Zoom, Verschieben, Einpassen, Vollbild |
 | Zustände | Live-Vorschau aus Host-/Servicezuständen der Site, auch für ungespeicherte Änderungen; `worst`, `best`, `count_ok` wie in Checkmk; Vergleich mit dem von Checkmk berechneten Zustand der Wurzel |
-| Suchen | Host-Suchen (Name, Alias, alle Hosts) werden je Treffer ausgewertet, Kasten zeigt Anzahl der Instanzen; Suchen nach Ordner/Tags/Labels werden angezeigt, aber grau gelassen statt geraten |
+| Suchen | Host- und Service-Suchen nach Name, Alias, Ordner, Tags und Labels werden je Treffer ausgewertet, mit denselben Regeln wie Checkmk-BI; Kasten zeigt die Anzahl der Instanzen. Nur Suchen über Kinder/Eltern bleiben grau |
 | Bearbeiten | Knotentyp, Host-/Service-Regex, Regelaufruf mit Argumenten, Suche, Regeltitel, Parameter, Aggregationsfunktion; Kinder anlegen, verschieben, entfernen; Rohes JSON je Knoten; Kontextmenü |
 | Struktur | Aggregationen und Pakete anlegen/löschen, Gruppen; Regeln ohne Aggregation; Prüfung auf fehlende Regeln, doppelte IDs, falsche Argumentzahl |
 | Sicherheit | Undo/Redo (100 Schritte), Verwerfen, Warnung bei ungespeicherten Änderungen; Hinweis, wenn eine Regel an mehreren Stellen verwendet wird |
@@ -32,12 +32,12 @@ Tastatur: `Strg+S` speichern · `Strg+Z`/`Strg+Y` Undo/Redo · `Entf` Knoten ent
 
 ## Installation in Checkmk
 
-Voraussetzung: Checkmk **2.5**. Ältere Versionen sind vorgesehen, aber noch nicht getestet.
+Voraussetzung: Checkmk **2.5** (getestet mit 2.5.0p23 Community). Ältere Versionen sind vorgesehen, aber nicht getestet.
 
 ```bash
 # als Site-Benutzer
-mkp add bi_editor-0.1.0.mkp
-mkp enable bi_editor 0.1.0
+mkp add bi_editor-0.1.1.mkp
+mkp enable bi_editor 0.1.1
 omd reload apache
 ```
 
@@ -58,6 +58,12 @@ npm test               # Vitest
 npm run type-check && npm run lint
 npm run build          # → frontend/dist
 python3 ../scripts/make_mkp.py   # → dist/bi_editor-<version>.mkp
+```
+
+Live-Test gegen eine **Test**-Site (legt ein Paket an, aktiviert Änderungen, räumt wieder auf):
+
+```bash
+CMK_LIVE=1 npx vitest run src/api/checkmk.live.test.ts
 ```
 
 Gegen eine echte Site entwickeln: `frontend/.env.local` anlegen (wird nicht eingecheckt):

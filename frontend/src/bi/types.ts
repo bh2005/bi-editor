@@ -109,10 +109,18 @@ export type AggregationFunction = WorstFunction | BestFunction | CountOkFunction
 
 // ── Regeln, Aggregationen, Pakete ───────────────────────────────────────────
 
+/** Regeln kennen nur `disabled` – weitere Felder lehnt die REST-API ab. */
+export interface RuleComputationOptions {
+  disabled: boolean
+  [key: string]: unknown
+}
+
 export interface ComputationOptions {
   disabled: boolean
   use_hard_states: boolean
   escalate_downtimes_as_warn: boolean
+  downtime_only_on_full_problem_coverage?: boolean
+  freeze_aggregations?: boolean
   [key: string]: unknown
 }
 
@@ -132,7 +140,7 @@ export interface BiRule {
   params: Params
   properties: RuleProperties
   aggregation_function: AggregationFunction
-  computation_options: ComputationOptions
+  computation_options: RuleComputationOptions
   node_visualization: Record<string, unknown>
   [key: string]: unknown
 }

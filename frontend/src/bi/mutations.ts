@@ -10,11 +10,16 @@ export function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T
 }
 
+/** Vorgaben wie Checkmk 2.5 sie für neue Aggregationen liefert. */
 export const DEFAULT_COMPUTATION = {
   disabled: false,
   use_hard_states: false,
-  escalate_downtimes_as_warn: false
+  escalate_downtimes_as_warn: false,
+  downtime_only_on_full_problem_coverage: false,
+  freeze_aggregations: false
 }
+
+export const DEFAULT_RULE_COMPUTATION = { disabled: false }
 
 export function uniqueId(base: string, taken: Iterable<string>): string {
   const used = new Set(taken)
@@ -36,7 +41,7 @@ export function newRule(pack: BiPack, title: string, params: string[] = []): BiR
     params: { arguments: params },
     properties: { title, comment: '', docu_url: '', icon: '', state_messages: {} },
     aggregation_function: { type: 'worst', count: 1, restrict_state: 2 },
-    computation_options: { ...DEFAULT_COMPUTATION },
+    computation_options: { ...DEFAULT_RULE_COMPUTATION },
     node_visualization: { type: 'none', style_config: {} }
   }
 }
@@ -245,6 +250,31 @@ export function diffPacks(before: BiPack, after: BiPack): PackDiff {
     rules: diffList(before.rules, after.rules),
     aggregations: diffList(before.aggregations, after.aggregations)
   }
+}
+
+/**
+ * Sortiert Regeln so, dass jede Regel nach allen Regeln kommt, die sie aufruft
+ * (aufgerufene zuerst). Checkmk lehnt Regeln ab, die auf noch nicht vorhandene
+ * Regeln verweisen, und das Löschen von Regeln, die noch aufgerufen werden –
+ * beim Anlegen gilt diese Reihenfolge, beim Löschen die umgekehrte.
+ */
+export function calleesFirst(rules: BiRule[]): BiRule[] {
+  const byId = new Map(rules.map((r) => [r.id, r]))
+  const done = new Set<string>()
+  const out: BiRule[] = []
+  const visit = (r: BiRule, path: Set<string>) => {
+    if (done.has(r.id) || path.has(r.id)) return
+    path.add(r.id)
+    for (const n of r.nodes) {
+      const callee = n.action.type === 'call_a_rule' ? byId.get(n.action.rule_id) : undefined
+      if (callee) visit(callee, path)
+    }
+    path.delete(r.id)
+    done.add(r.id)
+    out.push(r)
+  }
+  rules.forEach((r) => visit(r, new Set()))
+  return out
 }
 
 export function diffSize(d: PackDiff): number {

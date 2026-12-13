@@ -25,7 +25,12 @@ function fit() {
   const k = Math.min(1.15, (width - pad * 2) / l.width, (height - pad * 2) / (l.height + 16))
   // Nicht kleiner als lesbar: breite Bäume links ausrichten und per Ziehen erkunden.
   const kk = Math.max(MIN_FIT, k)
-  const x = l.width * kk <= width - pad * 2 ? (width - l.width * kk) / 2 : pad
+  // Passt der Baum nicht in die Breite, die Wurzel mittig zeigen – dort beginnt man zu lesen.
+  const root = l.nodes[0]
+  const x =
+    l.width * kk <= width - pad * 2 || !root
+      ? (width - l.width * kk) / 2
+      : width / 2 - (root.x + NODE_W / 2) * kk
   view.value = { k: kk, x, y: pad }
 }
 

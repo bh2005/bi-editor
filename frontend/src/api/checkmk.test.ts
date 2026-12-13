@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { demoPack } from './demo'
-import { CheckmkBackend, detectCheckmkRoot } from './checkmk'
+import { CheckmkBackend, detectCheckmkRoot, folderFromFilename } from './checkmk'
 import { diffPacks } from '@/bi/mutations'
 
 type Call = { method: string; url: string; body?: unknown }
@@ -26,6 +26,11 @@ describe('detectCheckmkRoot', () => {
   it('erkennt die Site aus dem Pfad', () => {
     expect(detectCheckmkRoot('/mysite/check_mk/bi-editor/index.html')).toBe('/mysite/check_mk/')
     expect(detectCheckmkRoot('/')).toBeNull()
+  })
+
+  it('leitet den Ordner wie Checkmk-BI ab', () => {
+    expect(folderFromFilename('/wato/hosts.mk')).toBe('')
+    expect(folderFromFilename('/wato/linux/web/hosts.mk')).toBe('linux/web/')
   })
 })
 
@@ -92,16 +97,16 @@ describe('CheckmkBackend', () => {
     const calls: Call[] = []
     mockFetch(
       {
-        [`GET ${api}/domain-types/host/collections/all?columns=name&columns=alias&columns=state&columns=has_been_checked`]: {
-          value: [{ extensions: { name: 'h1', alias: 'H1', state: 1, has_been_checked: 1 } }]
+        [`GET ${api}/domain-types/host/collections/all?columns=name&columns=alias&columns=state&columns=has_been_checked&columns=tags&columns=labels&columns=filename`]: {
+          value: [{ extensions: { name: 'h1', alias: 'H1', state: 1, has_been_checked: 1, tags: { tcp: 'tcp' }, labels: {}, filename: '/wato/linux/web/hosts.mk' } }]
         },
-        [`GET ${api}/domain-types/service/collections/all?columns=host_name&columns=description&columns=state&columns=plugin_output&columns=has_been_checked`]:
+        [`GET ${api}/domain-types/service/collections/all?columns=host_name&columns=description&columns=state&columns=plugin_output&columns=has_been_checked&columns=labels`]:
           { value: [{ extensions: { host_name: 'h1', description: 'CPU', state: 2, has_been_checked: 0 } }] }
       },
       calls
     )
     const s = await new CheckmkBackend(api, null).loadStatus()
-    expect(s.hosts).toEqual([{ name: 'h1', alias: 'H1', state: 1 }])
+    expect(s.hosts).toEqual([{ name: 'h1', alias: 'H1', state: 1, tags: { tcp: 'tcp' }, labels: {}, folder: 'linux/web/' }])
     expect(s.services[0]!.state).toBe(-1)
   })
 })

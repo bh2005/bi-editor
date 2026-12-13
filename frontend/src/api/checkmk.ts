@@ -7,7 +7,7 @@
 // Vite-Dev-Server /cmk-api an eine echte Site weiter (siehe vite.config.ts).
 
 import type { HostStatus, ServiceStatus, StatusSnapshot } from '@/bi/evaluate'
-import type { PackDiff } from '@/bi/mutations'
+import { type PackDiff, calleesFirst } from '@/bi/mutations'
 import type { BiAggregation, BiPack, BiRule, PackSummary } from '@/bi/types'
 
 import { type AggregationStatus, ApiError, type BiBackend, type SaveReport } from './backend'
@@ -21,6 +21,13 @@ interface Link {
 const lastSegment = (href: string | undefined) =>
   href ? decodeURIComponent(href.replace(/\/+$/, '').split('/').pop() ?? '') : ''
 
+/** Ordner wie in cmk/bi/data_fetcher.py: `/wato/linux/hosts.mk` → `linux/`, Wurzel → ''. */
+export function folderFromFilename(filename: string): string {
+  let f = filename.endsWith('/hosts.mk') ? filename.slice(0, -8) : filename
+  if (f.startsWith('/wato')) f = f.slice(6)
+  return f
+}
+
 /** Ermittelt die API-Basis aus der aktuellen URL, wenn der Editor in einer Site läuft. */
 export function detectCheckmkRoot(pathname: string = window.location.pathname): string | null {
   const m = pathname.match(/^(.*?\/check_mk\/)/)
@@ -33,14 +40,16 @@ export class CheckmkBackend implements BiBackend {
 
   constructor(
     private readonly apiBase: string,
-    private readonly guiRoot: string | null
+    private readonly guiRoot: string | null,
+    /** Nur für Tests/Skripte außerhalb des Browsers (z. B. Bearer-Header); im Browser leer. */
+    private readonly extraHeaders: Record<string, string> = {}
   ) {
     const site = guiRoot?.split('/').filter(Boolean)[0]
     this.label = site ? `Checkmk · ${site}` : 'Checkmk'
   }
 
   private async request<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json' }
+    const headers: Record<string, string> = { Accept: 'application/json', ...this.extraHeaders }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const res = await fetch(`${this.apiBase}${path}`, {
       method,
@@ -149,11 +158,13 @@ export class CheckmkBackend implements BiBackend {
     // Reihenfolge: erst Aggregationen entfernen (sie referenzieren Regeln), dann Regeln anlegen und
     // ändern, dann Aggregationen anlegen/ändern, zuletzt nicht mehr benutzte Regeln löschen.
     for (const id of diff.aggregations.remove) await run(`Aggregation ${id} löschen`, () => this.request('DELETE', obj('bi_aggregation', id)))
-    for (const r of diff.rules.create) await run(`Regel ${r.id} anlegen`, () => this.request('POST', obj('bi_rule', r.id), r))
+    // Aufgerufene Regeln vor ihren Aufrufern anlegen, beim Löschen umgekehrt (siehe calleesFirst).
+    for (const r of calleesFirst(diff.rules.create)) await run(`Regel ${r.id} anlegen`, () => this.request('POST', obj('bi_rule', r.id), r))
     for (const r of diff.rules.update) await run(`Regel ${r.id}`, () => this.request('PUT', obj('bi_rule', r.id), r))
     for (const a of diff.aggregations.create) await run(`Aggregation ${a.id} anlegen`, () => this.request('POST', obj('bi_aggregation', a.id), a))
     for (const a of diff.aggregations.update) await run(`Aggregation ${a.id}`, () => this.request('PUT', obj('bi_aggregation', a.id), a))
-    for (const id of diff.rules.remove) await run(`Regel ${id} löschen`, () => this.request('DELETE', obj('bi_rule', id)))
+    const removed = (before?.rules ?? []).filter((r) => diff.rules.remove.includes(r.id))
+    for (const r of calleesFirst(removed).reverse()) await run(`Regel ${r.id} löschen`, () => this.request('DELETE', obj('bi_rule', r.id)))
     return report
   }
 
@@ -163,42 +174,62 @@ export class CheckmkBackend implements BiBackend {
 
   async loadStatus(): Promise<StatusSnapshot> {
     type Row<T> = { value?: { extensions?: T }[] }
+    type HostRow = {
+      name: string
+      alias?: string
+      state: number
+      has_been_checked?: number
+      tags?: Record<string, string>
+      labels?: Record<string, string>
+      filename?: string
+    }
+    type SvcRow = {
+      host_name: string
+      description: string
+      state: number
+      plugin_output?: string
+      has_been_checked?: number
+      labels?: Record<string, string>
+    }
+    const cols = (names: string[]) => names.map((c) => `columns=${c}`).join('&')
     const [hosts, services] = await Promise.all([
-      this.request<Row<{ name: string; alias?: string; state: number; has_been_checked?: number }>>(
+      this.request<Row<HostRow>>(
         'GET',
-        '/domain-types/host/collections/all?columns=name&columns=alias&columns=state&columns=has_been_checked'
+        `/domain-types/host/collections/all?${cols(['name', 'alias', 'state', 'has_been_checked', 'tags', 'labels', 'filename'])}`
       ),
-      this.request<
-        Row<{ host_name: string; description: string; state: number; plugin_output?: string; has_been_checked?: number }>
-      >(
+      this.request<Row<SvcRow>>(
         'GET',
-        '/domain-types/service/collections/all?columns=host_name&columns=description&columns=state&columns=plugin_output&columns=has_been_checked'
+        `/domain-types/service/collections/all?${cols(['host_name', 'description', 'state', 'plugin_output', 'has_been_checked', 'labels'])}`
       )
     ])
     return {
-      hosts: (hosts.value ?? []).flatMap((r): HostStatus[] =>
-        r.extensions
-          ? [
-              {
-                name: r.extensions.name,
-                alias: r.extensions.alias ?? r.extensions.name,
-                state: r.extensions.has_been_checked === 0 ? -1 : r.extensions.state
-              }
-            ]
-          : []
-      ),
-      services: (services.value ?? []).flatMap((r): ServiceStatus[] =>
-        r.extensions
-          ? [
-              {
-                host: r.extensions.host_name,
-                description: r.extensions.description,
-                state: r.extensions.has_been_checked === 0 ? -1 : r.extensions.state,
-                output: r.extensions.plugin_output ?? ''
-              }
-            ]
-          : []
-      )
+      hosts: (hosts.value ?? []).flatMap((r): HostStatus[] => {
+        const h = r.extensions
+        if (!h) return []
+        return [
+          {
+            name: h.name,
+            alias: h.alias ?? h.name,
+            state: h.has_been_checked === 0 ? -1 : h.state,
+            tags: h.tags ?? {},
+            labels: h.labels ?? {},
+            folder: folderFromFilename(h.filename ?? '')
+          }
+        ]
+      }),
+      services: (services.value ?? []).flatMap((r): ServiceStatus[] => {
+        const s = r.extensions
+        if (!s) return []
+        return [
+          {
+            host: s.host_name,
+            description: s.description,
+            state: s.has_been_checked === 0 ? -1 : s.state,
+            output: s.plugin_output ?? '',
+            labels: s.labels ?? {}
+          }
+        ]
+      })
     }
   }
 

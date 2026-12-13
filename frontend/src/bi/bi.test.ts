@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import { demoPack, demoStatus } from '@/api/demo'
 
-import { applyFunction, evaluateAggregation, regexMatch } from './evaluate'
+import { type StatusSnapshot, applyFunction, evaluateAggregation, expandSearch, hostNameMatches, matchesLabels, regexMatch } from './evaluate'
 import { NODE_W, layoutTree } from './layout'
 import {
   addAggregation,
   appendNewRule,
+  calleesFirst,
   diffPacks,
   diffSize,
   moveNode,
@@ -33,7 +34,7 @@ describe('tree', () => {
     const tree = buildAggregationTree(demoPack(), 'webshop')!
     const farm = tree.children[1]!
     const search = farm.children[0]!
-    expect(search.searchLabel).toContain('web\\d+')
+    expect(search.searchLabel).toContain('web.*')
     expect(search.title).toBe('Webserver $HOSTNAME$')
   })
 
@@ -112,8 +113,9 @@ describe('evaluate', () => {
   it('verankert Regex wie re.match nur am Anfang', () => {
     expect(regexMatch('web', 'web01')).toBeTruthy()
     expect(regexMatch('web', 'myweb01')).toBeNull()
-    expect(regexMatch('[', '[')).toBeTruthy()
-    expect(regexMatch('[', 'x')).toBeNull()
+    // Ungültige Muster treffen nichts (Python würde hier einen Fehler werfen)
+    expect(regexMatch('[', '[')).toBeNull()
+    expect(regexMatch('(?P<n>web)\\d', 'web1')?.groups?.n).toBe('web')
   })
 
   it('wertet die Demo-Aggregation inklusive Hostsuche aus', () => {
@@ -138,10 +140,61 @@ describe('evaluate', () => {
     const p = demoPack()
     const farm = p.rules.find((r) => r.id === 'webfarm')!
     const s = farm.nodes[0]!.search
-    if (s.type === 'host_search') s.conditions.host_tags = { site: 'prod' }
+    if (s.type === 'host_search') s.refer_to = { type: 'child' }
     const r = evaluateAggregation(p, 'webshop', demoStatus(0))
     expect(r.get('agg:webshop/1/0')!.state).toBeNull()
     expect(r.get('agg:webshop/1')!.output).toBe('teilweise ausgewertet')
+  })
+
+  it('sucht Host-Namen wie Checkmk: exakt ohne Regex-Zeichen, sonst mit implizitem $', () => {
+    const hosts = ['web01', 'web01-old', 'web02', 'db01'].map((name) => ({ name, alias: name, state: 0 }))
+    const names = (p: string) => hostNameMatches(hosts, p).map((m) => m.host.name)
+    expect(names('web01')).toEqual(['web01'])
+    expect(names('web')).toEqual([]) // kein Regex-Zeichen → exakter Name
+    expect(names('web\\d+')).toEqual([]) // \d und + zählen nicht als Regex-Zeichen
+    expect(names('web.*')).toEqual(['web01', 'web01-old', 'web02'])
+    expect(names('web0[12]')).toEqual(['web01', 'web02']) // implizites $
+    expect(hostNameMatches(hosts, '(.*)')[3]!.groups).toEqual(['db01'])
+  })
+
+  it('filtert Suchen nach Tags, Labels und Ordner', () => {
+    const status: StatusSnapshot = {
+      hosts: [
+        { name: 'a', alias: 'a', state: 0, tags: { tcp: 'tcp', crit: 'prod' }, labels: { os: 'linux' }, folder: 'linux/' },
+        { name: 'b', alias: 'b', state: 1, tags: { snmp: 'snmp', crit: 'test' }, labels: {}, folder: 'net/' }
+      ],
+      services: []
+    }
+    const search = (cond: Record<string, unknown>) =>
+      expandSearch(
+        {
+          type: 'host_search',
+          conditions: { host_folder: '', host_choice: { type: 'all_hosts' }, host_tags: {}, host_label_groups: [], ...cond },
+          refer_to: { type: 'host' }
+        },
+        {},
+        status
+      )!.map((v) => v.HOSTNAME)
+    expect(search({ host_tags: { tcp: 'tcp' } })).toEqual(['a'])
+    expect(search({ host_tags: { crit: { $ne: 'prod' } } })).toEqual(['b'])
+    expect(search({ host_tags: { crit: { $or: ['prod', 'test'] } } })).toEqual(['a', 'b'])
+    expect(search({ host_label_groups: [['and', [['and', 'os:linux']]]] })).toEqual(['a'])
+    expect(search({ host_label_groups: [['and', [['not', 'os:linux']]]] })).toEqual(['b'])
+    expect(search({ host_folder: 'net' })).toEqual(['b'])
+    expect(matchesLabels({}, [{ operator: 'and', label_group: [{ operator: 'and', label: 'x:y' }] }])).toBe(false)
+  })
+
+  it('wertet „übrige Services“ ohne die ausdrücklich verwendeten aus', () => {
+    const p = demoPack()
+    const ws = p.rules.find((r) => r.id === 'webserver')!
+    ws.nodes = [
+      { search: { type: 'empty' }, action: { type: 'state_of_service', host_regex: '$HOST$', service_regex: 'HTTPS' } },
+      { search: { type: 'empty' }, action: { type: 'state_of_remaining_services', host_regex: '$HOST$' } }
+    ]
+    const r = evaluateAggregation(p, 'webshop', demoStatus(1))
+    // Je Webserver bleibt nur „CPU load“ übrig; web02 hat dort WARN
+    expect(r.get('agg:webshop/1/0/1')!.instances).toBe(3)
+    expect(r.get('agg:webshop/1/0/1')!.state).toBe(1)
   })
 })
 
@@ -181,6 +234,16 @@ describe('mutations', () => {
     expect(d.aggregations.create.map((x) => x.id)).toEqual(['neu'])
     expect(diffSize(d)).toBe(3)
     expect(diffSize(diffPacks(a, a))).toBe(0)
+  })
+
+  it('sortiert aufgerufene Regeln vor ihre Aufrufer', () => {
+    const p = demoPack()
+    const order = calleesFirst([...p.rules].reverse()).map((r) => r.id)
+    const pos = (id: string) => order.indexOf(id)
+    expect(pos('webserver')).toBeLessThan(pos('webfarm'))
+    expect(pos('dbnode')).toBeLessThan(pos('database'))
+    expect(pos('webfarm')).toBeLessThan(pos('webshop'))
+    expect(order).toHaveLength(p.rules.length)
   })
 
   it('prüft Aufrufe auf fehlende Regeln und Argumentzahl', () => {

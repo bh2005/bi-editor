@@ -3,26 +3,23 @@
 // Änderungen, die noch nicht gespeichert sind. Maßgeblich bleibt die
 // Berechnung in Checkmk; das Info-Panel zeigt deren Ergebnis zum Vergleich.
 //
-// Nicht ausgewertet (Ergebnis `null`, grau dargestellt) werden Dinge, für die
-// die Momentaufnahme keine Daten enthält: Suchen nach Ordner, Tags oder
-// Labels sowie „übrige Services“.
+// Die Such- und Regex-Regeln folgen Checkmk 2.5 (cmk/bi/searcher.py, search.py,
+// aggregation_functions.py, trees.py). Nicht ausgewertet (Ergebnis `null`, grau)
+// werden nur Suchen mit refer_to ≠ host (Kinder/Eltern) – dafür fehlen die Daten.
 
 import { bindArguments, substitute } from './tree'
-import type {
-  AggregationFunction,
-  BiNode,
-  BiPack,
-  BiRule,
-  BiState,
-  HostConditions,
-  Search
-} from './types'
+import type { AggregationFunction, BiNode, BiPack, BiRule, BiState, HostConditions, Search } from './types'
 
 export interface HostStatus {
   name: string
   alias: string
   /** Livestatus-Hoststatus: 0 UP, 1 DOWN, 2 UNREACHABLE; -1 = noch nicht geprüft. */
   state: number
+  /** Taggruppe → Tag-ID */
+  tags?: Record<string, string>
+  labels?: Record<string, string>
+  /** Setup-Ordner wie BI ihn sieht, z. B. `linux/web/` (Wurzel = ''). */
+  folder?: string
 }
 
 export interface ServiceStatus {
@@ -31,6 +28,7 @@ export interface ServiceStatus {
   /** 0 OK, 1 WARN, 2 CRIT, 3 UNKNOWN; -1 = noch nicht geprüft. */
   state: number
   output?: string
+  labels?: Record<string, string>
 }
 
 export interface StatusSnapshot {
@@ -47,7 +45,7 @@ export interface NodeResult {
 
 export type EvaluationResult = Map<string, NodeResult>
 
-// CMK-BI-Rangfolge für „worst“/„best“: CRIT ist am schlechtesten, dann UNKNOWN.
+// CMK-BI-Kritikalität (_bi_criticality_level): OK < PENDING < WARN < UNKNOWN < CRIT.
 const RANK: Record<number, number> = { 0: 0, [-1]: 1, 1: 2, 3: 3, 2: 4 }
 const rank = (s: BiState) => RANK[s] ?? 0
 
@@ -68,15 +66,20 @@ export function applyFunction(fn: AggregationFunction, states: BiState[]): BiSta
   switch (fn.type) {
     case 'worst':
     case 'best': {
-      const sorted = [...states].sort((a, b) => (fn.type === 'worst' ? rank(b) - rank(a) : rank(a) - rank(b)))
-      const pick = sorted[Math.min(Math.max(fn.count, 1), sorted.length) - 1] ?? sorted[0]!
+      // Wie map_states(): aufsteigend nach Kritikalität sortieren, n-ten nehmen, auf restrict_state deckeln.
+      const sorted = [...states].sort((a, b) => rank(a) - rank(b))
+      const index =
+        fn.type === 'best'
+          ? Math.min(sorted.length - 1, fn.count - 1)
+          : Math.max(0, sorted.length - fn.count)
+      const pick = sorted[Math.max(0, index)]!
       const cap = fn.restrict_state as BiState
       return rank(pick) > rank(cap) ? cap : pick
     }
     case 'count_ok': {
       const ok = states.filter((s) => s === 0).length
       const reached = (l: { type: string; value: number }) =>
-        l.type === 'percentage' ? (ok * 100) / states.length >= l.value : ok >= l.value
+        l.type === 'percentage' ? (ok / states.length) * 100 >= l.value : ok >= l.value
       if (reached(fn.levels_ok)) return 0
       if (reached(fn.levels_warn)) return 1
       return 2
@@ -86,34 +89,218 @@ export function applyFunction(fn: AggregationFunction, states: BiState[]): BiSta
   }
 }
 
-/** Python-`re.match`-Semantik: am Anfang verankert, nicht am Ende. Exakte Namen treffen immer. */
+// ── Regex nach Python-Semantik ──────────────────────────────────────────────
+
+const compiled = new Map<string, RegExp | null>()
+
+/** Entspricht Pythons `re.match`: am Anfang verankert, nicht am Ende. */
 export function regexMatch(pattern: string, value: string): RegExpMatchArray | null {
-  if (pattern === value) return Object.assign([value], { index: 0, input: value }) as RegExpMatchArray
-  try {
-    return value.match(new RegExp(`^(?:${pattern})`))
-  } catch {
-    return null
+  let re = compiled.get(pattern)
+  if (re === undefined) {
+    try {
+      // (?P<name>…) ist Python-Syntax, JavaScript kennt nur (?<name>…)
+      re = new RegExp(`^(?:${pattern.replace(/\(\?P</g, '(?<')})`)
+    } catch {
+      re = null
+    }
+    compiled.set(pattern, re)
+  }
+  return re ? value.match(re) : null
+}
+
+interface HostMatch {
+  host: HostStatus
+  groups: string[]
+}
+
+const REGEX_CHARS = ['(', ')', '*', '$', '|', '[', ']']
+
+/**
+ * Wie BIStructureFetcher.get_host_name_matches():
+ *  - `(.*)` trifft alle Hosts (Gruppe 1 = Name)
+ *  - ohne Regex-Zeichen ( ) * $ | [ ] wird der Name exakt nachgeschlagen
+ *  - sonst re.match mit implizitem `$` am Ende
+ */
+export function hostNameMatches(hosts: HostStatus[], pattern: string): HostMatch[] {
+  if (pattern === '(.*)') return hosts.map((host) => ({ host, groups: [host.name] }))
+  if (!REGEX_CHARS.some((c) => pattern.includes(c))) {
+    const host = hosts.find((h) => h.name === pattern)
+    return host ? [{ host, groups: [pattern] }] : []
+  }
+  const anchored = pattern.endsWith('$') ? pattern : `${pattern}$`
+  return hosts.flatMap((host) => {
+    const m = regexMatch(anchored, host.name)
+    return m ? [{ host, groups: m.slice(1).map((g) => g ?? '') }] : []
+  })
+}
+
+function hostAliasMatches(hosts: HostStatus[], pattern: string): HostMatch[] {
+  if (pattern === '(.*)') return hosts.map((host) => ({ host, groups: [host.alias] }))
+  return hosts.flatMap((host) => {
+    const m = regexMatch(pattern, host.alias)
+    return m ? [{ host, groups: m.slice(1).map((g) => g ?? '') }] : []
+  })
+}
+
+// ── Tag- und Label-Bedingungen (cmk/utils/rulesets/ruleset_matcher.py) ──────
+
+export function matchesTagCondition(group: string, cond: unknown, tags: Record<string, string>): boolean {
+  const has = (id: unknown) => tags[group] === id
+  if (cond && typeof cond === 'object') {
+    const c = cond as Record<string, unknown>
+    if ('$ne' in c) return !has(c.$ne)
+    if ('$or' in c) return (c.$or as unknown[]).some(has)
+    if ('$nor' in c) return !(c.$nor as unknown[]).some(has)
+    // REST-Schreibweise {operator, value | tag_ids}
+    const op = c.operator
+    if (op === 'is') return has(c.value)
+    if (op === 'is_not') return !has(c.value)
+    if (op === 'one_of' || op === 'or') return ((c.value ?? c.tag_ids) as unknown[]).some(has)
+    if (op === 'none_of' || op === 'nor') return !((c.value ?? c.tag_ids) as unknown[]).some(has)
+    return false
+  }
+  return has(cond)
+}
+
+type LabelOp = 'and' | 'or' | 'not'
+
+function combine(acc: boolean, next: boolean, op: LabelOp): boolean {
+  if (op === 'and') return acc && next
+  if (op === 'or') return acc || next
+  return acc && !next
+}
+
+/** Label-Gruppen als `[[op, [[op, "k:v"], …]], …]` oder `[{operator, label_group: [{operator, label}]}]`. */
+export function matchesLabels(labels: Record<string, string>, groups: unknown[]): boolean {
+  let overall = true
+  for (const g of groups) {
+    const [gop, items] = Array.isArray(g)
+      ? (g as [LabelOp, unknown[]])
+      : [(g as { operator: LabelOp }).operator, (g as { label_group: unknown[] }).label_group]
+    let groupMatch = true
+    for (const it of items ?? []) {
+      const [lop, label] = Array.isArray(it)
+        ? (it as [LabelOp, string])
+        : [(it as { operator: LabelOp }).operator, (it as { label: string }).label]
+      if (!label) continue
+      if (!Object.keys(labels).length) {
+        if (lop === 'and') {
+          groupMatch = false
+          break
+        }
+        continue
+      }
+      const i = label.indexOf(':')
+      const ok = i > 0 && labels[label.slice(0, i)] === label.slice(i + 1)
+      groupMatch = combine(groupMatch, ok, lop)
+    }
+    overall = combine(overall, groupMatch, gop)
+  }
+  return overall
+}
+
+function filterHosts(cond: HostConditions, args: Record<string, string>, status: StatusSnapshot): HostMatch[] {
+  const choice = cond.host_choice
+  let matches: HostMatch[]
+  if (choice.type === 'all_hosts') matches = status.hosts.map((host) => ({ host, groups: [host.name] }))
+  else if (choice.type === 'host_name_regex')
+    matches = hostNameMatches(status.hosts, substitute(String(choice.pattern ?? ''), args))
+  else if (choice.type === 'host_alias_regex')
+    matches = hostAliasMatches(status.hosts, substitute(String(choice.pattern ?? ''), args))
+  else return []
+
+  const folder = substitute(cond.host_folder ?? '', args)
+  if (folder) matches = matches.filter((m) => (m.host.folder ?? '').startsWith(`${folder}/`))
+  const tagConds = Object.entries(cond.host_tags ?? {})
+  if (tagConds.length) {
+    matches = matches.filter((m) => tagConds.every(([g, c]) => matchesTagCondition(g, c, m.host.tags ?? {})))
+  }
+  const labelGroups = cond.host_label_groups ?? []
+  if (labelGroups.length) matches = matches.filter((m) => matchesLabels(m.host.labels ?? {}, labelGroups))
+  return matches
+}
+
+/**
+ * Löst eine Suche in Variablensätze auf (eine Instanz je Treffer), wie in cmk/bi/search.py.
+ * `[{}]` = keine Suche, `[]` = keine Treffer, `null` = nicht auswertbar.
+ */
+export function expandSearch(
+  search: Search,
+  args: Record<string, string>,
+  status: StatusSnapshot
+): Record<string, string>[] | null {
+  switch (search.type) {
+    case 'empty':
+      return [{}]
+    case 'fixed_arguments': {
+      const entries = (search.arguments as { key?: string; values?: string[] }[]).filter(
+        (a) => typeof a?.key === 'string' && Array.isArray(a.values)
+      )
+      const n = Math.max(0, ...entries.map((e) => e.values!.length))
+      return Array.from({ length: n }, (_, i) =>
+        Object.fromEntries(entries.map((e) => [e.key!.replace(/^\$|\$$/g, ''), e.values![i] ?? '']))
+      )
+    }
+    case 'host_search': {
+      const raw = search.refer_to
+      const refer = typeof raw === 'string' ? raw : (raw as { type?: string } | null)?.type
+      if (refer && refer !== 'host') return null
+      return filterHosts(search.conditions, args, status).map(({ host, groups }) => ({
+        '1': groups[0] ?? '',
+        HOSTNAME: host.name,
+        HOSTALIAS: host.alias,
+        ...Object.fromEntries(groups.map((g, i) => [`HOST_MG_${i}`, g]))
+      }))
+    }
+    case 'service_search': {
+      const hosts = filterHosts(search.conditions, args, status)
+      const svcPattern = substitute(search.conditions.service_regex ?? '', args)
+      const labelGroups = search.conditions.service_label_groups ?? []
+      const out: { desc: string; vars: Record<string, string> }[] = []
+      for (const { host, groups } of hosts) {
+        for (const svc of status.services.filter((s) => s.host === host.name)) {
+          const m = regexMatch(svcPattern, svc.description)
+          if (!m) continue
+          if (labelGroups.length && !matchesLabels(svc.labels ?? {}, labelGroups)) continue
+          const vars: Record<string, string> = { '1': groups[0] ?? '', HOSTNAME: host.name, HOSTALIAS: host.alias }
+          m.slice(1).forEach((g, i) => (vars[String(i + 2)] = g ?? ''))
+          groups.forEach((g, i) => (vars[`HOST_MG_${i}`] = g))
+          out.push({ desc: svc.description, vars })
+        }
+      }
+      return out.sort((a, b) => a.desc.localeCompare(b.desc)).map((x) => x.vars)
+    }
+    default:
+      return null
   }
 }
 
-export function evaluateAggregation(
-  pack: BiPack,
-  aggregationId: string,
-  status: StatusSnapshot
-): EvaluationResult {
-  const results: EvaluationResult = new Map()
-  const aggregation = pack.aggregations.find((a) => a.id === aggregationId)
-  if (!aggregation) return results
-  const rules = new Map(pack.rules.map((r) => [r.id, r]))
-  const ctx: Ctx = { rules, status, results }
-  evalNode(ctx, aggregation.node, `agg:${aggregation.id}`, {}, [])
-  return results
-}
+// ── Auswertung ──────────────────────────────────────────────────────────────
 
 interface Ctx {
   rules: Map<string, BiRule>
   status: StatusSnapshot
   results: EvaluationResult
+  /** Services, die explizit von state_of_service-Knoten erfasst werden (für „übrige Services“). */
+  claimed: Set<string>
+  /** Im ersten Durchlauf werden nur die erfassten Services gesammelt. */
+  collecting: boolean
+}
+
+const svcKey = (host: string, desc: string) => `${host}\u0000${desc}`
+
+export function evaluateAggregation(pack: BiPack, aggregationId: string, status: StatusSnapshot): EvaluationResult {
+  const aggregation = pack.aggregations.find((a) => a.id === aggregationId)
+  if (!aggregation) return new Map()
+  const rules = new Map(pack.rules.map((r) => [r.id, r]))
+  // Zwei Durchläufe: erst einsammeln, welche Services ausdrücklich verwendet werden,
+  // dann rechnen – so kennt „übrige Services“ den Rest, wie beim Kompilieren in Checkmk.
+  const ctx: Ctx = { rules, status, results: new Map(), claimed: new Set(), collecting: true }
+  evalNode(ctx, aggregation.node, `agg:${aggregation.id}`, {}, [])
+  ctx.collecting = false
+  ctx.results = new Map()
+  evalNode(ctx, aggregation.node, `agg:${aggregation.id}`, {}, [])
+  return ctx.results
 }
 
 function record(ctx: Ctx, key: string, state: BiState | null, output: string, instances = 1) {
@@ -141,7 +328,7 @@ function evalNode(
 ): BiState[] | null {
   const instances = expandSearch(node.search, args, ctx.status)
   if (instances === null) {
-    record(ctx, key, null, 'Suche nicht auswertbar (Ordner/Tags/Labels)', 0)
+    record(ctx, key, null, 'Suche über Kinder/Eltern – nur in Checkmk', 0)
     return null
   }
   const states: BiState[] = []
@@ -167,16 +354,23 @@ function evalAction(
   const action = node.action
   switch (action.type) {
     case 'state_of_host': {
-      const pattern = substitute(action.host_regex, args)
-      const hits = ctx.status.hosts.filter((h) => regexMatch(pattern, h.name))
-      const states = hits.map((h) => hostToBiState(h.state))
-      record(ctx, key, worstOf(states), hits.length ? hits.map((h) => h.name).join(', ') : 'kein Host gefunden', hits.length)
+      const hits = hostNameMatches(ctx.status.hosts, substitute(action.host_regex, args))
+      const states = hits.map((h) => hostToBiState(h.host.state))
+      record(
+        ctx,
+        key,
+        worstOf(states),
+        hits.length ? hits.map((h) => h.host.name).join(', ') : 'kein Host gefunden',
+        hits.length
+      )
       return states
     }
     case 'state_of_service': {
-      const hp = substitute(action.host_regex, args)
+      const hosts = hostNameMatches(ctx.status.hosts, substitute(action.host_regex, args))
       const sp = substitute(action.service_regex, args)
-      const hits = ctx.status.services.filter((s) => regexMatch(hp, s.host) && regexMatch(sp, s.description))
+      const names = new Set(hosts.map((h) => h.host.name))
+      const hits = ctx.status.services.filter((s) => names.has(s.host) && regexMatch(sp, s.description))
+      if (ctx.collecting) hits.forEach((s) => ctx.claimed.add(svcKey(s.host, s.description)))
       const states = hits.map((s) => s.state as BiState)
       const first = hits[0]
       const output =
@@ -188,9 +382,14 @@ function evalAction(
       record(ctx, key, worstOf(states), output, hits.length)
       return states
     }
-    case 'state_of_remaining_services':
-      record(ctx, key, null, 'wird nur in Checkmk berechnet', 0)
-      return null
+    case 'state_of_remaining_services': {
+      if (ctx.collecting) return []
+      const names = new Set(hostNameMatches(ctx.status.hosts, substitute(action.host_regex, args)).map((h) => h.host.name))
+      const rest = ctx.status.services.filter((s) => names.has(s.host) && !ctx.claimed.has(svcKey(s.host, s.description)))
+      const states = rest.map((s) => s.state as BiState)
+      record(ctx, key, worstOf(states), rest.length ? `${rest.length} übrige Services` : 'keine übrigen Services', rest.length)
+      return states
+    }
     case 'call_a_rule': {
       const rule = ctx.rules.get(action.rule_id)
       if (!rule || stack.includes(rule.id)) {
@@ -208,95 +407,10 @@ function evalAction(
       const state = applyFunction(rule.aggregation_function, childStates)
       const output = partial ? 'teilweise ausgewertet' : `${childStates.length} Kindzustände`
       record(ctx, key, state, output)
+      // Ohne Kindzustände entsteht in Checkmk kein Knoten.
       return state === null ? (partial ? null : []) : [state]
     }
     default:
       return null
   }
-}
-
-/**
- * Löst eine Suche in Argument-Sätze auf (eine Instanz je Treffer).
- * `[{}]` = keine Suche, `[]` = keine Treffer, `null` = nicht auswertbar.
- */
-export function expandSearch(
-  search: Search,
-  args: Record<string, string>,
-  status: StatusSnapshot
-): Record<string, string>[] | null {
-  switch (search.type) {
-    case 'empty':
-      return [{}]
-    case 'fixed_arguments': {
-      const entries = (search.arguments as { key?: string; values?: string[] }[]).filter(
-        (a) => typeof a?.key === 'string' && Array.isArray(a.values)
-      )
-      const n = Math.max(0, ...entries.map((e) => e.values!.length))
-      return Array.from({ length: n }, (_, i) =>
-        Object.fromEntries(entries.map((e) => [e.key!, e.values![i] ?? '']))
-      )
-    }
-    case 'host_search': {
-      const hosts = matchHosts(search.conditions, args, status)
-      if (hosts === null) return null
-      return hosts.map(({ host, groups }) => ({
-        HOSTNAME: host.name,
-        HOSTALIAS: host.alias,
-        ...groupVars(groups)
-      }))
-    }
-    case 'service_search': {
-      const hosts = matchHosts(search.conditions, args, status)
-      if (hosts === null) return null
-      const svcPattern = substitute(search.conditions.service_regex ?? '', args)
-      const out: Record<string, string>[] = []
-      for (const { host } of hosts) {
-        for (const svc of status.services.filter((s) => s.host === host.name)) {
-          const m = regexMatch(svcPattern, svc.description)
-          if (m) {
-            out.push({
-              HOSTNAME: host.name,
-              HOSTALIAS: host.alias,
-              SERVICE_DESCRIPTION: svc.description,
-              ...groupVars(m)
-            })
-          }
-        }
-      }
-      return out
-    }
-    default:
-      return null
-  }
-}
-
-function matchHosts(
-  cond: HostConditions,
-  args: Record<string, string>,
-  status: StatusSnapshot
-): { host: HostStatus; groups: RegExpMatchArray | null }[] | null {
-  const unsupported =
-    (cond.host_folder ?? '') !== '' ||
-    Object.keys(cond.host_tags ?? {}).length > 0 ||
-    (cond.host_label_groups ?? []).length > 0
-  if (unsupported) return null
-  const choice = cond.host_choice
-  if (choice.type === 'all_hosts') return status.hosts.map((host) => ({ host, groups: null }))
-  if (choice.type === 'host_name_regex' || choice.type === 'host_alias_regex') {
-    const pattern = substitute(String(choice.pattern ?? ''), args)
-    const field = choice.type === 'host_alias_regex' ? 'alias' : 'name'
-    return status.hosts.flatMap((host) => {
-      const m = regexMatch(pattern, host[field])
-      return m ? [{ host, groups: m }] : []
-    })
-  }
-  return null
-}
-
-function groupVars(m: RegExpMatchArray | null): Record<string, string> {
-  const vars: Record<string, string> = {}
-  m?.slice(1).forEach((g, i) => {
-    vars[String(i + 1)] = g ?? ''
-  })
-  return vars
 }

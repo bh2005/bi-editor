@@ -11,14 +11,14 @@ const store = useEditorStore()
 const filter = ref('')
 
 const groups = computed(() => {
-  const out = new Map<string, { id: string; title: string }[]>()
+  const out = new Map<string, { id: string; title: string; disabled: boolean }[]>()
   for (const a of store.pack?.aggregations ?? []) {
     const title = (store.pack && buildAggregationTree(store.pack, a.id)?.title) || a.id
     const hay = `${title} ${a.id} ${a.comment}`.toLowerCase()
     if (filter.value && !hay.includes(filter.value.toLowerCase())) continue
     const g = a.groups.names[0] ?? 'Ohne Gruppe'
     if (!out.has(g)) out.set(g, [])
-    out.get(g)!.push({ id: a.id, title })
+    out.get(g)!.push({ id: a.id, title, disabled: Boolean(a.computation_options?.disabled) })
   }
   return [...out.entries()].sort(([a], [b]) => a.localeCompare(b))
 })
@@ -85,6 +85,7 @@ function deleteRule(id: string) {
           @click="store.selectAggregation(it.id)"
         >
           {{ it.title }}
+          <span v-if="it.disabled" class="bi-off" title="In Checkmk deaktiviert">aus</span>
         </button>
       </div>
       <p v-if="!groups.length" class="bi-muted bi-pad">Keine Aggregationen.</p>
@@ -154,6 +155,15 @@ function deleteRule(id: string) {
   text-align: left;
   background: none;
   cursor: pointer;
+}
+
+.bi-off {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 10px;
+  background: var(--bg-hover);
 }
 
 .bi-agg:hover {
