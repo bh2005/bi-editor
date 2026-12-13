@@ -1,0 +1,761 @@
+{
+  "id": "heimnetz",
+  "title": "Heimnetz",
+  "contact_groups": [],
+  "public": true,
+  "rules": [
+    {
+      "pack_id": "heimnetz",
+      "id": "lan",
+      "nodes": [
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "fritzbox",
+            "params": {
+              "arguments": []
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "repeater",
+            "params": {
+              "arguments": []
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "smarthome",
+            "params": {
+              "arguments": []
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "buero",
+            "params": {
+              "arguments": []
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "clients",
+            "params": {
+              "arguments": []
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "sonstige",
+            "params": {
+              "arguments": []
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "unbekannt",
+            "params": {
+              "arguments": []
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "FritzBox 192.168.178.1",
+        "comment": "Heimnetz 192.168.178.0/24",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 2
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "fritzbox",
+      "nodes": [
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "fritz.box"
+              ]
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "FritzBox (Router)",
+        "comment": "Fällt der Router aus, ist das ganze Netz betroffen",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 2
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "repeater",
+      "nodes": [
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "[Ff]ritz[-.][Rr]epeater.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "WLAN-Repeater",
+        "comment": "Alle OK → OK, mindestens die Hälfte → WARN, sonst CRIT",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "count_ok",
+        "levels_ok": {
+          "type": "percentage",
+          "value": 100
+        },
+        "levels_warn": {
+          "type": "percentage",
+          "value": 50
+        }
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "smarthome",
+      "nodes": [
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "shelly.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "ESP-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "robot-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "Smart Home",
+        "comment": "Höchstens WARN – ein Aktor allein macht das Netz nicht kritisch",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 1
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "buero",
+      "nodes": [
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "printer-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "sensor-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "dect-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "Büro & Telefonie",
+        "comment": "Höchstens WARN – z. B. leere Tinte",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 1
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "clients",
+      "nodes": [
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "notebook-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "tablet-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "tv-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        },
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "phone-.*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "Clients & Medien",
+        "comment": "Nur zur Information – ausgeschaltete Geräte sind normal",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 0
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "sonstige",
+      "nodes": [
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "(?!fritz\\.box$|[Ff]ritz[-.][Rr]epeater|shelly|ESP-|robot-|printer-|sensor-|dect-|notebook-|tablet-|tv-|phone-|192\\.168\\.178\\.).*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "Sonstige Geräte",
+        "comment": "Alles, was keine andere Gruppe erfasst – neue Geräte landen automatisch hier",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 1
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "unbekannt",
+      "nodes": [
+        {
+          "search": {
+            "type": "host_search",
+            "conditions": {
+              "host_folder": "",
+              "host_label_groups": [],
+              "host_tags": {},
+              "host_choice": {
+                "type": "host_name_regex",
+                "pattern": "192\\.168\\.178\\..*"
+              }
+            },
+            "refer_to": {
+              "type": "host"
+            }
+          },
+          "action": {
+            "type": "call_a_rule",
+            "rule_id": "geraet",
+            "params": {
+              "arguments": [
+                "$HOSTNAME$"
+              ]
+            }
+          }
+        }
+      ],
+      "params": {
+        "arguments": []
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "Unbekannte Geräte (nur IP)",
+        "comment": "Hosts ohne Namen – zur Information",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 0
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    },
+    {
+      "pack_id": "heimnetz",
+      "id": "geraet",
+      "nodes": [
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "state_of_host",
+            "host_regex": "$HOST$"
+          }
+        },
+        {
+          "search": {
+            "type": "empty"
+          },
+          "action": {
+            "type": "state_of_service",
+            "host_regex": "$HOST$",
+            "service_regex": ".*"
+          }
+        }
+      ],
+      "params": {
+        "arguments": [
+          "HOST"
+        ]
+      },
+      "node_visualization": {
+        "type": "none",
+        "style_config": {}
+      },
+      "properties": {
+        "title": "Gerät $HOST$",
+        "comment": "Host und alle seine Services",
+        "docu_url": "",
+        "icon": "",
+        "state_messages": {}
+      },
+      "aggregation_function": {
+        "type": "worst",
+        "count": 1,
+        "restrict_state": 2
+      },
+      "computation_options": {
+        "disabled": false
+      }
+    }
+  ],
+  "aggregations": [
+    {
+      "pack_id": "heimnetz",
+      "id": "heimnetz",
+      "comment": "Heimnetz 192.168.178.0/24 hinter der FritzBox – Beispiel, Muster an eigene Host-Namen anpassen",
+      "customer": null,
+      "groups": {
+        "names": [
+          "Heimnetz"
+        ],
+        "paths": []
+      },
+      "node": {
+        "search": {
+          "type": "empty"
+        },
+        "action": {
+          "type": "call_a_rule",
+          "rule_id": "lan",
+          "params": {
+            "arguments": []
+          }
+        }
+      },
+      "aggregation_visualization": {
+        "ignore_rule_styles": false,
+        "layout_id": "builtin_default",
+        "line_style": "round"
+      },
+      "computation_options": {
+        "disabled": false,
+        "use_hard_states": false,
+        "escalate_downtimes_as_warn": false,
+        "downtime_only_on_full_problem_coverage": false,
+        "freeze_aggregations": false
+      }
+    }
+  ]
+}

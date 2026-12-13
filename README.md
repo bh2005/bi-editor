@@ -48,6 +48,30 @@ Benötigte Berechtigung: *Business Intelligence: Add, modify and delete BI rules
 (`wato.bi_rules`). Die Seite selbst ist statisch und hat keinen eigenen Dienst. Alle
 Zugriffe laufen über die REST-API der Site mit dem Login-Cookie des Benutzers.
 
+## Beispiel: Heimnetz hinter einer FritzBox
+
+[`examples/heimnetz.json`](examples/heimnetz.json) bildet ein typisches Heimnetz ab.
+Wurzel ist die FritzBox, darunter hängen die Gerätegruppen:
+
+| Zweig | Erfasst (Host-Name) | Wirkung auf die Wurzel |
+|---|---|---|
+| FritzBox (Router) | `fritz.box` | voll – Ausfall ergibt CRIT |
+| WLAN-Repeater | `fritz-repeater…`, `Fritz.Repeater…` | alle OK → OK, mindestens die Hälfte → WARN, sonst CRIT |
+| Smart Home | `shelly…`, `ESP-…`, `robot-…` | höchstens WARN |
+| Büro & Telefonie | `printer-…`, `sensor-…`, `dect-…` | höchstens WARN (z. B. leere Tinte) |
+| Clients & Medien | `notebook-…`, `tablet-…`, `tv-…`, `phone-…` | nur zur Information |
+| Sonstige Geräte | alles, was keine andere Gruppe erfasst | höchstens WARN |
+| Unbekannte Geräte | Hosts, die nur eine IP als Namen haben (`192.168.178.…`) | nur zur Information |
+
+Jeder Host läuft über die Regel „Gerät $HOST$“ (Host und alle seine Services). Weil
+die Gruppen über Host-Suchen arbeiten, landen neue Geräte automatisch im passenden
+Zweig, sonst unter „Sonstige“. Die Muster sind Beispiele: Passe sie an die Host-Namen in
+deinem Netz an, und das Ausschlussmuster unter „Sonstige“ gleich mit.
+
+Einspielen: im BI Editor den Bearbeitungsmodus einschalten, mit **+** neben den
+Paket-Reitern ein Paket `heimnetz` anlegen, dann *Aktionen → JSON importieren* und
+**Speichern**.
+
 ## Entwicklung
 
 ```bash
