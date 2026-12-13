@@ -37,8 +37,8 @@ Voraussetzung: Checkmk **2.5** (getestet mit 2.5.0p23 Community). Ältere Versio
 
 ```bash
 # als Site-Benutzer
-mkp add bi_editor-0.2.0.mkp
-mkp enable bi_editor 0.2.0
+mkp add bi_editor-0.2.1.mkp
+mkp enable bi_editor 0.2.1
 omd reload apache
 ```
 

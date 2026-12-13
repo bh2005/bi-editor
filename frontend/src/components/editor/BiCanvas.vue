@@ -67,8 +67,11 @@ watch(
   }
 )
 
+// Neu einpassen, wenn sich der Baum grundlegend ändert: andere Aggregation oder
+// Wechsel zwischen Vorlage und einzelnen Treffern (passiert auch, sobald die
+// Zustände nach dem Laden eintreffen und der Baum aufklappt).
 watch(
-  () => store.aggregationId,
+  () => [store.aggregationId, store.expanding] as const,
   () => nextTick(fit)
 )
 onMounted(() => nextTick(fit))

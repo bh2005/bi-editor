@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 – 2026-12-13
+
+- Ansicht wird neu eingepasst, wenn der Baum nach dem Laden der Zustände in die
+  einzelnen Treffer aufklappt – vorher lag die Wurzel bei breiten Bäumen außerhalb des Bilds
+
 ## 0.2.0 – 2026-12-13
 
 - Schalter **„Treffer einzeln“** über dem Baum: Suchen und Regex-Knoten werden je
